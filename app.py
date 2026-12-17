@@ -2,6 +2,9 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 import numpy as np
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+import io
+from fastapi.responses import StreamingResponse
+from docx import Document
 
 app = FastAPI(
     title="Copiloto Agentico de Confiabilidad y Abastecimiento Critico",
@@ -219,4 +222,37 @@ def diagnostico_completo(payload: ConsultaEquipo):
         "prediccion": predecir_falla(payload),
         "reparacion_rag": buscar_reparacion(payload),
         "abastecimiento_borrador": generar_solped(payload),
+        "enlace_word_solped": f"https://copiloto-confiabilidad-empresa-minera-production.up.railway.app/descargar_solped_word/{key}"
     }
+
+@app.get("/descargar_solped_word/{equipo_id}")
+def descargar_solped_word(equipo_id: str):
+    key = equipo_id.upper().strip()
+    # Toma el diagnóstico usando la misma lógica que ya tienes en app.py
+    # (Si tu diccionario de equipos tiene otro nombre, reemplaza EQUIPOS por el tuyo)
+    data = EQUIPOS.get(key)
+    if not data:
+        return {"error": f"Equipo {equipo_id} no encontrado"}
+
+    doc = Document()
+    doc.add_heading("BORRADOR DE SOLICITUD DE PEDIDO (SOLPED)", level=1)
+    doc.add_paragraph(f"Equipo Crítico: {data.get('equipo_nombre', key)} ({key})")
+    doc.add_paragraph(f"Nivel de Riesgo: {data.get('nivel_riesgo', 'ALTO')}")
+    doc.add_paragraph(f"Vida Remanente (RUL): {data.get('vida_remanente_dias', 25)} días")
+    doc.add_paragraph(f"Costo Total Estimado: US$ {data.get('costo_total_usd', 6800):,.2f}")
+    doc.add_paragraph(
+        "CONTROL HITL: Este documento es únicamente un BORRADOR en modo de solo lectura. "
+        "NO se libera automáticamente en SAP y requiere revisión y firma humana obligatoria."
+    )
+
+    buffer = io.BytesIO()
+    doc.save(buffer)
+    buffer.seek(0)
+
+    return StreamingResponse(
+        buffer,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={
+            "Content-Disposition": f'attachment; filename="Borrador_SOLPED_{key}.docx"'
+        },
+    )
