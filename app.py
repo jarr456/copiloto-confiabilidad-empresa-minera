@@ -1,10 +1,17 @@
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
-import numpy as np
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from datetime import datetime
 import io
-from fastapi.responses import StreamingResponse
+
 from docx import Document
+from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import nsdecls, qn
+from docx.shared import Inches, Pt, RGBColor
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
+import numpy as np
+from pydantic import BaseModel, Field
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 
 app = FastAPI(
     title="Copiloto Agentico de Confiabilidad y Abastecimiento Critico",
@@ -141,6 +148,36 @@ def _resolver_equipo(payload: ConsultaEquipo) -> dict:
     return eq
 
 
+def _set_cell_bg(cell, fill_hex: str):
+    tcPr = cell._tc.get_or_add_tcPr()
+    tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{fill_hex}"/>'))
+
+
+def _set_cell_margins(cell, top: int = 100, bottom: int = 100, left: int = 120, right: int = 120):
+    tcPr = cell._tc.get_or_add_tcPr()
+    tcMar = OxmlElement("w:tcMar")
+    for m, val in [("top", top), ("bottom", bottom), ("left", left), ("right", right)]:
+        node = OxmlElement(f"w:{m}")
+        node.set(qn("w:w"), str(val))
+        node.set(qn("w:type"), "dxa")
+        tcMar.append(node)
+    tcPr.append(tcMar)
+
+
+def _set_table_borders(table, color: str = "CBD5E1", sz: str = "4"):
+    tblPr = table._tbl.tblPr
+    tblPr.append(parse_xml(
+        f'<w:tblBorders {nsdecls("w")}>'
+        f'<w:top w:val="single" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+        f'<w:left w:val="none"/>'
+        f'<w:bottom w:val="single" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+        f'<w:right w:val="none"/>'
+        f'<w:insideH w:val="single" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+        f'<w:insideV w:val="single" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+        f'</w:tblBorders>'
+    ))
+
+
 @app.get("/")
 def health():
     return {
@@ -204,75 +241,4 @@ def generar_solped(payload: ConsultaEquipo):
     monto_total = round(eq["cantidad"] * eq["costo_unitario_usd"], 2)
     return {
         "estado_sap": "BORRADOR_SOLPED_NO_LIBERADA",
-        "escritura_directa_sap": False,
-        "requiere_firma_humana_hitl": True,
-        "borrador_solped": {
-            "numero_borrador": f"DRAFT-SOLPED-{eq['codigo_sap_mm']}",
-            "equipo": eq["nombre"],
-            "codigo_sap_mm": eq["codigo_sap_mm"],
-            "descripcion_item": eq["repuesto"],
-            "cantidad": eq["cantidad"],
-            "costo_unitario_usd": eq["costo_unitario_usd"],
-            "monto_total_usd": monto_total,
-            "proveedor_sugerido": eq["proveedor_sugerido"],
-            "aprobador_requerido": "Ingeniero / Superintendencia (Firma Humana HITL)",
-        },
-    }
-
-
-@app.post("/diagnostico_completo")
-def diagnostico_completo(payload: ConsultaEquipo):
-    key_resuelto = _normalizar_key(payload.equipo_id)
-    return {
-        "prediccion": predecir_falla(payload),
-        "reparacion_rag": buscar_reparacion(payload),
-        "abastecimiento_borrador": generar_solped(payload),
-        "enlace_word_solped": (
-            f"https://copiloto-confiabilidad-empresa-minera-production.up.railway.app/descargar_solped_word/{key_resuelto}"
-        ),
-    }
-
-
-@app.get("/descargar_solped_word/{equipo_id}")
-def descargar_solped_word(equipo_id: str):
-    key2 = _normalizar_key(equipo_id)
-    data = EQUIPOS_DATA.get(key2)
-    if not data:
-        raise HTTPException(status_code=404, detail=f"Equipo '{equipo_id}' no encontrado")
-
-    riesgo = data.get("riesgo_forzado") or "ALTO"
-    rul = data.get("rul_dias_forzado") if data.get("rul_dias_forzado") is not None else 25
-    monto_total = round(data["cantidad"] * data["costo_unitario_usd"], 2)
-
-    doc = Document()
-    doc.add_heading("BORRADOR DE SOLICITUD DE PEDIDO (SOLPED)", level=1)
-    doc.add_paragraph(f"Número de Borrador: DRAFT-SOLPED-{data['codigo_sap_mm']}")
-    doc.add_paragraph(f"Equipo Crítico: {data['nombre']} ({key2})")
-    doc.add_paragraph(f"Línea / Área: {data['linea']}")
-    doc.add_paragraph(f"Nivel de Riesgo: {riesgo}")
-    doc.add_paragraph(f"Vida Remanente (RUL): {rul} días")
-    doc.add_paragraph(f"Modo de Falla Probable: {data['modo_falla']}")
-    doc.add_paragraph(f"Sustento Documental: {data['manual_ref']}")
-    doc.add_paragraph(f"Procedimiento Recomendado: {data['procedimiento']}")
-    doc.add_paragraph(f"Código SAP MM: {data['codigo_sap_mm']} — {data['repuesto']}")
-    doc.add_paragraph(
-        f"Cantidad: {data['cantidad']} | Costo Unitario: US$ {data['costo_unitario_usd']:,.2f} | "
-        f"Total Estimado: US$ {monto_total:,.2f}"
-    )
-    doc.add_paragraph(f"Proveedor Sugerido: {data['proveedor_sugerido']} (Lead Time: {data['lead_time_dias']} días)")
-    doc.add_paragraph(
-        "CONTROL HITL: Este documento es únicamente un BORRADOR en modo de solo lectura. "
-        "NO se ha liberado ni escrito automáticamente en SAP y requiere revisión, firma y aprobación humana obligatoria."
-    )
-
-    buffer = io.BytesIO()
-    doc.save(buffer)
-    buffer.seek(0)
-
-    return StreamingResponse(
-        buffer,
-        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        headers={
-            "Content-Disposition": f'attachment; filename="Borrador_SOLPED_{key2}.docx"'
-        },
-    )
+        "
