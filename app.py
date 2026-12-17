@@ -227,16 +227,16 @@ def diagnostico_completo(payload: ConsultaEquipo):
 
 @app.get("/descargar_solped_word/{equipo_id}")
 def descargar_solped_word(equipo_id: str):
-    key = equipo_id.upper().strip()
+    key2 = equipo_id.upper().strip()
     # Toma el diagnóstico usando la misma lógica que ya tienes en app.py
     # (Si tu diccionario de equipos tiene otro nombre, reemplaza EQUIPOS por el tuyo)
-    data = EQUIPOS.get(key)
+    data = EQUIPOS.get(key2)
     if not data:
         return {"error": f"Equipo {equipo_id} no encontrado"}
 
     doc = Document()
     doc.add_heading("BORRADOR DE SOLICITUD DE PEDIDO (SOLPED)", level=1)
-    doc.add_paragraph(f"Equipo Crítico: {data.get('equipo_nombre', key)} ({key})")
+    doc.add_paragraph(f"Equipo Crítico: {data.get('equipo_nombre', key2)} ({key2})")
     doc.add_paragraph(f"Nivel de Riesgo: {data.get('nivel_riesgo', 'ALTO')}")
     doc.add_paragraph(f"Vida Remanente (RUL): {data.get('vida_remanente_dias', 25)} días")
     doc.add_paragraph(f"Costo Total Estimado: US$ {data.get('costo_total_usd', 6800):,.2f}")
@@ -253,6 +253,6 @@ def descargar_solped_word(equipo_id: str):
         buffer,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={
-            "Content-Disposition": f'attachment; filename="Borrador_SOLPED_{key}.docx"'
+            "Content-Disposition": f'attachment; filename="Borrador_SOLPED_{key2}.docx"'
         },
     )
