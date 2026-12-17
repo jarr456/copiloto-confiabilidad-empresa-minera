@@ -104,8 +104,8 @@ class ConsultaEquipo(BaseModel):
     horas_operacion: float | None = None
 
 
-def _resolver_equipo(payload: ConsultaEquipo) -> dict:
-    normalizado = payload.equipo_id.strip().upper().replace(" ", "_")
+def _normalizar_key(equipo_id: str) -> str:
+    normalizado = equipo_id.strip().upper().replace(" ", "_")
     alias_molino = {
         "MOLINO_DE_BOLAS_N°2",
         "MOLINO_DE_BOLAS_2",
@@ -113,7 +113,11 @@ def _resolver_equipo(payload: ConsultaEquipo) -> dict:
         "MOLINO_BOLAS_2",
         "MOLINO_BOLAS_02",
     }
-    key = "MOLINO_BOLAS_02" if normalizado in alias_molino else normalizado
+    return "MOLINO_BOLAS_02" if normalizado in alias_molino else normalizado
+
+
+def _resolver_equipo(payload: ConsultaEquipo) -> dict:
+    key = _normalizar_key(payload.equipo_id)
 
     if key not in EQUIPOS_DATA:
         raise HTTPException(
@@ -218,31 +222,47 @@ def generar_solped(payload: ConsultaEquipo):
 
 @app.post("/diagnostico_completo")
 def diagnostico_completo(payload: ConsultaEquipo):
+    key_resuelto = _normalizar_key(payload.equipo_id)
     return {
         "prediccion": predecir_falla(payload),
         "reparacion_rag": buscar_reparacion(payload),
         "abastecimiento_borrador": generar_solped(payload),
-        "enlace_word_solped": f"https://copiloto-confiabilidad-empresa-minera-production.up.railway.app/descargar_solped_word/{equipo_id}"
+        "enlace_word_solped": (
+            f"https://copiloto-confiabilidad-empresa-minera-production.up.railway.app/descargar_solped_word/{key_resuelto}"
+        ),
     }
+
 
 @app.get("/descargar_solped_word/{equipo_id}")
 def descargar_solped_word(equipo_id: str):
-    key2 = equipo_id.upper().strip()
-    # Toma el diagnóstico usando la misma lógica que ya tienes en app.py
-    # (Si tu diccionario de equipos tiene otro nombre, reemplaza EQUIPOS por el tuyo)
-    data = EQUIPOS.get(key2)
+    key2 = _normalizar_key(equipo_id)
+    data = EQUIPOS_DATA.get(key2)
     if not data:
-        return {"error": f"Equipo {equipo_id} no encontrado"}
+        raise HTTPException(status_code=404, detail=f"Equipo '{equipo_id}' no encontrado")
+
+    riesgo = data.get("riesgo_forzado") or "ALTO"
+    rul = data.get("rul_dias_forzado") if data.get("rul_dias_forzado") is not None else 25
+    monto_total = round(data["cantidad"] * data["costo_unitario_usd"], 2)
 
     doc = Document()
     doc.add_heading("BORRADOR DE SOLICITUD DE PEDIDO (SOLPED)", level=1)
-    doc.add_paragraph(f"Equipo Crítico: {data.get('equipo_nombre', key2)} ({key2})")
-    doc.add_paragraph(f"Nivel de Riesgo: {data.get('nivel_riesgo', 'ALTO')}")
-    doc.add_paragraph(f"Vida Remanente (RUL): {data.get('vida_remanente_dias', 25)} días")
-    doc.add_paragraph(f"Costo Total Estimado: US$ {data.get('costo_total_usd', 6800):,.2f}")
+    doc.add_paragraph(f"Número de Borrador: DRAFT-SOLPED-{data['codigo_sap_mm']}")
+    doc.add_paragraph(f"Equipo Crítico: {data['nombre']} ({key2})")
+    doc.add_paragraph(f"Línea / Área: {data['linea']}")
+    doc.add_paragraph(f"Nivel de Riesgo: {riesgo}")
+    doc.add_paragraph(f"Vida Remanente (RUL): {rul} días")
+    doc.add_paragraph(f"Modo de Falla Probable: {data['modo_falla']}")
+    doc.add_paragraph(f"Sustento Documental: {data['manual_ref']}")
+    doc.add_paragraph(f"Procedimiento Recomendado: {data['procedimiento']}")
+    doc.add_paragraph(f"Código SAP MM: {data['codigo_sap_mm']} — {data['repuesto']}")
+    doc.add_paragraph(
+        f"Cantidad: {data['cantidad']} | Costo Unitario: US$ {data['costo_unitario_usd']:,.2f} | "
+        f"Total Estimado: US$ {monto_total:,.2f}"
+    )
+    doc.add_paragraph(f"Proveedor Sugerido: {data['proveedor_sugerido']} (Lead Time: {data['lead_time_dias']} días)")
     doc.add_paragraph(
         "CONTROL HITL: Este documento es únicamente un BORRADOR en modo de solo lectura. "
-        "NO se libera automáticamente en SAP y requiere revisión y firma humana obligatoria."
+        "NO se ha liberado ni escrito automáticamente en SAP y requiere revisión, firma y aprobación humana obligatoria."
     )
 
     buffer = io.BytesIO()
