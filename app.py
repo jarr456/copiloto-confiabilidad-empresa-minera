@@ -33,8 +33,10 @@ EQUIPOS_DATA = {
         "linea": "Linea 1 - Molienda",
         "vibracion_mm_s": 8.4,
         "amperaje_a": 412.0,
+        "amperaje_nominal_a": 450.0,
         "temperatura_c": 89.5,
         "horas_operacion": 6420,
+        "horas_desde_mtto": 1820,
         "riesgo_forzado": "ALTO",
         "rul_dias_forzado": 25,
         "modo_falla": "Desgaste acelerado de revestimiento y conjunto pinon-corona",
@@ -47,6 +49,7 @@ EQUIPOS_DATA = {
         "codigo_sap_mm": "MAT-MOL-8842",
         "repuesto": "Kit Revestimiento + Pernos Alta Resistencia Molino N°2",
         "cantidad": 1,
+        "stock_disponible": 0,
         "costo_unitario_usd": 6800.0,
         "lead_time_dias": 12,
         "proveedor_sugerido": "Fabricante OEM / Proveedor Homologado SAP-MM",
@@ -56,8 +59,10 @@ EQUIPOS_DATA = {
         "linea": "Linea 1 - Separacion Magnetica",
         "vibracion_mm_s": 5.3,
         "amperaje_a": 198.0,
+        "amperaje_nominal_a": 240.0,
         "temperatura_c": 72.0,
         "horas_operacion": 4120,
+        "horas_desde_mtto": 1150,
         "riesgo_forzado": None,
         "rul_dias_forzado": None,
         "modo_falla": "Fatiga en rodamientos de tambor magnetico",
@@ -66,6 +71,7 @@ EQUIPOS_DATA = {
         "codigo_sap_mm": "MAT-SEP-3019",
         "repuesto": "Rodamiento Oscilante de Rodillos Serie 222",
         "cantidad": 2,
+        "stock_disponible": 1,
         "costo_unitario_usd": 1450.0,
         "lead_time_dias": 8,
         "proveedor_sugerido": "Proveedor Homologado SAP-MM",
@@ -75,13 +81,17 @@ EQUIPOS_DATA = {
 # Completamos hasta 8 equipos criticos simulados
 for idx in range(3, 9):
     code = f"EQUIPO_CRITICO_0{idx}"
+    amp_actual = 235.0 + (idx * 14)
+    amp_nominal = 300.0 + (idx * 15)
     EQUIPOS_DATA[code] = {
         "nombre": f"Equipo Critico N°{idx}",
         "linea": "Linea 2 - Concentradora",
         "vibracion_mm_s": 3.1 + (idx * 0.35),
-        "amperaje_a": 235.0 + (idx * 14),
+        "amperaje_a": amp_actual,
+        "amperaje_nominal_a": amp_nominal,
         "temperatura_c": 63.0 + idx,
         "horas_operacion": 2400 + (idx * 420),
+        "horas_desde_mtto": 600 + (idx * 190),
         "riesgo_forzado": None,
         "rul_dias_forzado": None,
         "modo_falla": "Degradacion progresiva de sello y alineamiento",
@@ -90,6 +100,7 @@ for idx in range(3, 9):
         "codigo_sap_mm": f"MAT-GEN-10{idx}0",
         "repuesto": "Kit de Sello Mecanico y Alineamiento",
         "cantidad": 1,
+        "stock_disponible": idx % 3,
         "costo_unitario_usd": 1250.0 + (idx * 220),
         "lead_time_dias": 7,
         "proveedor_sugerido": "Proveedor Homologado SAP-MM",
@@ -116,6 +127,7 @@ class ConsultaEquipo(BaseModel):
     amperaje_a: float | None = None
     temperatura_c: float | None = None
     horas_operacion: float | None = None
+    horas_desde_mtto: float | None = None
 
 
 def _normalizar_key(equipo_id: str) -> str:
@@ -128,6 +140,13 @@ def _normalizar_key(equipo_id: str) -> str:
         "MOLINO_BOLAS_02",
     }
     return "MOLINO_BOLAS_02" if normalizado in alias_molino else normalizado
+
+
+def _calcular_amperaje_pct(eq: dict) -> float:
+    nominal = eq.get("amperaje_nominal_a") or 400.0
+    if nominal <= 0:
+        return 0.0
+    return round((eq["amperaje_a"] / nominal) * 100.0, 1)
 
 
 def _resolver_equipo(payload: ConsultaEquipo) -> dict:
@@ -152,6 +171,8 @@ def _resolver_equipo(payload: ConsultaEquipo) -> dict:
         eq["rul_dias_forzado"] = None
     if payload.horas_operacion is not None:
         eq["horas_operacion"] = payload.horas_operacion
+    if payload.horas_desde_mtto is not None:
+        eq["horas_desde_mtto"] = payload.horas_desde_mtto
     return eq
 
 
@@ -205,6 +226,7 @@ def predecir_falla(payload: ConsultaEquipo):
         "ALTO" if prob_falla >= 0.65 or rul_pred <= 30 else "MEDIO" if prob_falla >= 0.35 else "BAJO"
     )
     vida_remanente_dias = eq["rul_dias_forzado"] if eq["rul_dias_forzado"] is not None else rul_pred
+    amp_pct = _calcular_amperaje_pct(eq)
 
     return {
         "equipo_id": payload.equipo_id,
@@ -217,8 +239,10 @@ def predecir_falla(payload: ConsultaEquipo):
         "telemetria": {
             "vibracion_mm_s": eq["vibracion_mm_s"],
             "amperaje_a": eq["amperaje_a"],
+            "amperaje_pct": amp_pct,
             "temperatura_c": eq["temperatura_c"],
             "horas_operacion": eq["horas_operacion"],
+            "horas_desde_mtto": eq["horas_desde_mtto"],
         },
     }
 
@@ -237,6 +261,7 @@ def buscar_reparacion(payload: ConsultaEquipo):
         "repuesto_sap_mm": {
             "codigo": eq["codigo_sap_mm"],
             "descripcion": eq["repuesto"],
+            "stock_disponible": eq["stock_disponible"],
             "lead_time_dias": eq["lead_time_dias"],
         },
     }
@@ -256,6 +281,8 @@ def generar_solped(payload: ConsultaEquipo):
             "codigo_sap_mm": eq["codigo_sap_mm"],
             "descripcion_item": eq["repuesto"],
             "cantidad": eq["cantidad"],
+            "stock_disponible": eq["stock_disponible"],
+            "lead_time_dias": eq["lead_time_dias"],
             "costo_unitario_usd": eq["costo_unitario_usd"],
             "monto_total_usd": monto_total,
             "proveedor_sugerido": eq["proveedor_sugerido"],
@@ -288,6 +315,8 @@ def descargar_solped_word(equipo_id: str):
     riesgo = pred["nivel_riesgo"]
     rul = pred["vida_remanente_dias"]
     prob_pct = int(round(pred["probabilidad_falla_30d"] * 100))
+    amp_pct = pred["telemetria"]["amperaje_pct"]
+    horas_mtto = pred["telemetria"]["horas_desde_mtto"]
     monto_total = round(data["cantidad"] * data["costo_unitario_usd"], 2)
 
     ahora_pe = _ahora_peru()
@@ -409,8 +438,8 @@ def descargar_solped_word(equipo_id: str):
         (
             "Telemetría Actual",
             f"Vib: {data['vibracion_mm_s']} mm/s | Temp: {data['temperatura_c']} °C",
-            "Horas de Operación",
-            f"{data['horas_operacion']:,} h ({data['amperaje_a']} A)",
+            "Operación / Corriente",
+            f"{data['horas_operacion']:,} h ({amp_pct}% nom. · {horas_mtto:,} h mtto)",
         ),
     ]
     for r_idx, vals in enumerate(rows_s1):
@@ -501,13 +530,14 @@ def descargar_solped_word(equipo_id: str):
         if i in (1, 5):
             r.bold = True
 
-    t3b = doc.add_table(rows=2, cols=4)
+    t3b = doc.add_table(rows=3, cols=4)
     t3b.alignment = WD_TABLE_ALIGNMENT.CENTER
     t3b.autofit = False
     _set_table_borders(t3b, BORDER_HEX)
     rows_s3b = [
         ("Proveedor Sugerido", data["proveedor_sugerido"], "Lead Time Estimado", f"{data['lead_time_dias']} días calendario"),
-        ("Estado SAP", "BORRADOR_SOLPED_NO_LIBERADA", "Escritura Directa SAP", "No (Solo lectura)"),
+        ("Stock Disponible SAP MM", f"{data['stock_disponible']} unidades", "Estado SAP", "BORRADOR_SOLPED_NO_LIBERADA"),
+        ("Escritura Directa SAP", "No (Solo lectura)", "Firma Humana (HITL)", "Obligatoria antes de liberar"),
     ]
     for r_idx, row_vals in enumerate(rows_s3b):
         for c_idx, val in enumerate(row_vals):
