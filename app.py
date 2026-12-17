@@ -222,7 +222,7 @@ def diagnostico_completo(payload: ConsultaEquipo):
         "prediccion": predecir_falla(payload),
         "reparacion_rag": buscar_reparacion(payload),
         "abastecimiento_borrador": generar_solped(payload),
-        "enlace_word_solped": f"https://copiloto-confiabilidad-empresa-minera-production.up.railway.app/descargar_solped_word/{key}"
+        "enlace_word_solped": f"https://copiloto-confiabilidad-empresa-minera-production.up.railway.app/descargar_solped_word/{equipo_id}"
     }
 
 @app.get("/descargar_solped_word/{equipo_id}")
